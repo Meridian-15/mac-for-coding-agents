@@ -1,0 +1,51 @@
+name: Verify Mac agent scripts
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Syntax check
+        run: bash -n setup.sh check.sh test/dry-run.sh
+
+      - name: Run isolated dry-run tests
+        run: ./test/dry-run.sh
+
+      - name: Audit runner with setup.sh --dry-run
+        run: ./setup.sh --dry-run --agent all --install-tmux
+
+      - name: Run setup.sh without sudo on fresh macos-26
+        run: ./setup.sh --install-tmux
+
+      - name: Run check.sh before starting a session
+        run: ./check.sh --allow-no-session
+
+      - name: Start a real persistent session and verify check.sh sees it
+        run: |
+          if command -v tmux >/dev/null 2>&1; then
+            tmux new-session -d -s work 'sleep 60'
+            ./check.sh --session work
+            tmux kill-session -t work
+          else
+            screen -dmS work sleep 60
+            ./check.sh --session work
+            screen -S work -X quit || true
+          fi
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint shell scripts
+        run: shellcheck -S warning setup.sh check.sh test/dry-run.sh

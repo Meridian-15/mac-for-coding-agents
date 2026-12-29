@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Copy to ~/Library/LaunchAgents/com.agent.session.plist (no sudo).
+       Replace YOUR_PROJECT_DIR and pick the command for your agent:
+         Claude Code:        claude --continue
+         Codex CLI:          codex resume --last
+         Cursor / Grok Build: grok -c
+       Load once with:
+         launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.agent.session.plist
+       Runs when this user signs in. If FileVault is on, macOS waits for a password at boot first. -->
+  <key>Label</key>
+  <string>com.agent.session</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>-lic</string>
+    <string>tmux has-session -t work 2&gt;/dev/null || tmux new-session -d -s work -c "$HOME/Developer/YOUR_PROJECT_DIR" 'claude --continue'</string>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/tmp/com.agent.session.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/com.agent.session.err.log</string>
+</dict>
+</plist>
