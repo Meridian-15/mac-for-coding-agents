@@ -22,23 +22,23 @@ jobs:
         run: ./test/dry-run.sh
 
       - name: Audit runner with setup.sh --dry-run
-        run: ./setup.sh --dry-run --agent all --install-tmux
+        run: ./setup.sh --dry-run --agent all --install-tmux --min-free-gb 5
 
       - name: Run setup.sh without sudo on fresh macos-26
-        run: ./setup.sh --install-tmux
+        run: ./setup.sh --install-tmux --min-free-gb 5
 
       - name: Run check.sh before starting a session
-        run: ./check.sh --allow-no-session
+        run: ./check.sh --allow-no-session --min-free-gb 5
 
       - name: Start a real persistent session and verify check.sh sees it
         run: |
           if command -v tmux >/dev/null 2>&1; then
             tmux new-session -d -s work 'sleep 60'
-            ./check.sh --session work
-            tmux kill-session -t work
+            ./check.sh --session work --min-free-gb 5
+            tmux kill-session -t =work
           else
             screen -dmS work sleep 60
-            ./check.sh --session work
+            ./check.sh --session work --min-free-gb 5
             screen -S work -X quit || true
           fi
 

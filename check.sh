@@ -61,10 +61,19 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if ! printf '%s' "$MIN_FREE_GB" | grep -Eq '^[0-9]+$'; then
-  printf 'Error: --min-free-gb must be a whole number.\n' >&2
-  exit 2
-fi
+case "$SESSION_NAME" in
+  ""|-*|*[!A-Za-z0-9._-]*)
+    printf 'Error: --session must start with a letter, number, dot, or underscore and use only letters, numbers, dots, hyphens, or underscores.\n' >&2
+    exit 2
+    ;;
+esac
+
+case "$MIN_FREE_GB" in
+  ""|*[!0-9]*)
+    printf 'Error: --min-free-gb must be a whole number.\n' >&2
+    exit 2
+    ;;
+esac
 
 for extra_bin in "$HOME/.local/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
   if [ -d "$extra_bin" ]; then
@@ -92,8 +101,10 @@ fail() {
 
 dir_size_human() {
   local target="$1"
+  local size=""
   if [ -d "$target" ]; then
-    du -sh "$target" 2>/dev/null | awk '{ print $1 }'
+    size="$(du -sh -- "$target" 2>/dev/null | awk '{ print $1 }' || true)"
+    printf '%s' "${size:-unknown}"
   else
     printf '0B'
   fi
@@ -106,12 +117,12 @@ printf '\n1. Session (%s)\n' "$SESSION_NAME"
 SESSION_FOUND=0
 
 if command -v tmux >/dev/null 2>&1; then
-  if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+  if tmux has-session -t "=$SESSION_NAME" 2>/dev/null; then
     SESSION_FOUND=1
-    PANE_CMD="$(tmux list-panes -t "$SESSION_NAME" -F '#{pane_current_command}' 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+    PANE_CMD="$(tmux list-panes -t "=$SESSION_NAME" -F '#{pane_current_command}' 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)"
     ok "tmux session '$SESSION_NAME' is running (active command: ${PANE_CMD:-unknown})."
   else
-    OTHER_SESSIONS="$(tmux ls -F '#{session_name}' 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//' || printf '')"
+    OTHER_SESSIONS="$(tmux ls -F '#{session_name}' 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)"
     if [ -n "$OTHER_SESSIONS" ]; then
       warn "tmux session '$SESSION_NAME' is not running, though other tmux sessions exist: $OTHER_SESSIONS"
     fi
@@ -120,7 +131,15 @@ fi
 
 if [ "$SESSION_FOUND" -eq 0 ] && command -v screen >/dev/null 2>&1; then
   SCREEN_OUT="$(screen -ls 2>/dev/null || true)"
-  if printf '%s\n' "$SCREEN_OUT" | grep -Eq "[0-9]+\\.${SESSION_NAME}[[:space:]]"; then
+  if printf '%s\n' "$SCREEN_OUT" | awk -v s="$SESSION_NAME" '
+    {
+      if (match($1, /^[0-9]+\./)) {
+        name = substr($1, RLENGTH + 1)
+        if (name == s) { found = 1 }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  '; then
     SESSION_FOUND=1
     ok "screen session '$SESSION_NAME' is running."
   fi
@@ -146,22 +165,26 @@ fi
 
 # 2. Disk space, DerivedData, and old simulators
 printf '\n2. Disk space\n'
-FREE_KB="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 { print $4 }')"
-if [ -n "$FREE_KB" ] && printf '%s' "$FREE_KB" | grep -Eq '^[0-9]+$'; then
-  FREE_GB=$((FREE_KB / 1024 / 1024))
-  if [ "$FREE_GB" -ge "$MIN_FREE_GB" ]; then
-    ok "${FREE_GB} GB free on the volume holding $HOME (minimum target: ${MIN_FREE_GB} GB)."
-  else
-    fail "Only ${FREE_GB} GB free (below ${MIN_FREE_GB} GB). Xcode builds and xcrun simctl can hang when the disk fills up."
-  fi
-else
-  warn "Could not determine free disk space for $HOME."
-fi
+FREE_KB="$(df -Pk -- "$HOME" 2>/dev/null | awk 'NR==2 { print $4 }' || true)"
+case "$FREE_KB" in
+  ""|*[!0-9]*)
+    warn "Could not determine free disk space for $HOME."
+    ;;
+  *)
+    FREE_GB=$((FREE_KB / 1024 / 1024))
+    if [ "$FREE_GB" -ge "$MIN_FREE_GB" ]; then
+      ok "${FREE_GB} GB free on the volume holding $HOME (minimum target: ${MIN_FREE_GB} GB)."
+    else
+      fail "Only ${FREE_GB} GB free (below ${MIN_FREE_GB} GB). Xcode builds and xcrun simctl can hang when the disk fills up."
+    fi
+    ;;
+esac
 
 DERIVED_DIR="$HOME/Library/Developer/Xcode/DerivedData"
 if [ -d "$DERIVED_DIR" ]; then
   DERIVED_SIZE="$(dir_size_human "$DERIVED_DIR")"
-  OLD_DERIVED_COUNT="$(find "$DERIVED_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +3 2>/dev/null | wc -l | tr -d ' ')"
+  OLD_DERIVED_COUNT="$(find -- "$DERIVED_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +3 2>/dev/null | wc -l | tr -d ' ' || true)"
+  OLD_DERIVED_COUNT="${OLD_DERIVED_COUNT:-0}"
   printf '  [info] DerivedData: %s (%s folder(s) older than 3 days).\n' "$DERIVED_SIZE" "$OLD_DERIVED_COUNT"
   if [ "$OLD_DERIVED_COUNT" -gt 0 ]; then
     printf '         Safe cleanup (Xcode rebuilds these): rm -rf ~/Library/Developer/Xcode/DerivedData/*\n'
@@ -177,7 +200,8 @@ if [ -d "$SIM_DEVICES_DIR" ]; then
 fi
 
 if command -v xcrun >/dev/null 2>&1; then
-  UNAVAIL_SIMS="$(xcrun simctl list devices unavailable 2>/dev/null | grep -c '(' || true)"
+  UNAVAIL_OUT="$(xcrun simctl list devices unavailable 2>/dev/null || true)"
+  UNAVAIL_SIMS="$(printf '%s\n' "$UNAVAIL_OUT" | awk '/\(/ { c++ } END { print c + 0 }')"
   if [ "$UNAVAIL_SIMS" -gt 0 ]; then
     warn "$UNAVAIL_SIMS unavailable simulator(s) are taking up space."
     printf '         Remove them safely: xcrun simctl delete unavailable\n'
@@ -213,8 +237,8 @@ fi
 printf '\n4. Sleep settings\n'
 if command -v pmset >/dev/null 2>&1; then
   PMSET_OUT="$(pmset -g 2>/dev/null || printf '')"
-  SLEEP_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "sleep" { print $2; exit }')"
-  AUTORESTART_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "autorestart" { print $2; exit }')"
+  SLEEP_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "sleep" && !found { print $2; found=1 }' || true)"
+  AUTORESTART_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "autorestart" && !found { print $2; found=1 }' || true)"
   if [ "$SLEEP_VAL" = "0" ]; then
     ok "System sleep is off (sleep 0)."
   elif [ -n "$SLEEP_VAL" ]; then

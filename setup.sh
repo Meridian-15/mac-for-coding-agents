@@ -21,7 +21,7 @@ paths to ~/.zshrc, and optionally installs coding agents in user space.
 
 Options:
   --dry-run                  Audit only. Change nothing on this Mac.
-  --agent <name>             Install an agent without sudo: claude, codex, cursor, or all.
+  --agent <name>             Run the vendor's user-space install script (no sudo): claude, codex, cursor, or all.
   --install-tmux             Install tmux via Homebrew if Homebrew is writable by this user.
   --min-free-gb <gb>         Warn if free disk space is below this number (default: 30).
   -h, --help                 Show this help message.
@@ -74,10 +74,12 @@ case "$INSTALL_AGENT" in
     ;;
 esac
 
-if ! printf '%s' "$MIN_FREE_GB" | grep -Eq '^[0-9]+$'; then
-  printf 'Error: --min-free-gb must be a whole number.\n' >&2
-  exit 2
-fi
+case "$MIN_FREE_GB" in
+  ""|*[!0-9]*)
+    printf 'Error: --min-free-gb must be a whole number.\n' >&2
+    exit 2
+    ;;
+esac
 
 # Ensure common user-space and Homebrew bins are visible in non-interactive SSH shells.
 for extra_bin in "$HOME/.local/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
@@ -180,9 +182,9 @@ fi
 
 if command -v xcrun >/dev/null 2>&1; then
   SIM_RUNTIMES="$(xcrun simctl list runtimes 2>/dev/null || printf '')"
-  IOS_RUNTIME_COUNT="$(printf '%s\n' "$SIM_RUNTIMES" | grep -c '^iOS ' || true)"
+  IOS_RUNTIME_COUNT="$(printf '%s\n' "$SIM_RUNTIMES" | awk '/^iOS / { c++ } END { print c + 0 }')"
   if [ "$IOS_RUNTIME_COUNT" -gt 0 ]; then
-    FIRST_IOS_RUNTIME="$(printf '%s\n' "$SIM_RUNTIMES" | grep '^iOS ' | head -n 1 | sed 's/^[[:space:]]*//')"
+    FIRST_IOS_RUNTIME="$(printf '%s\n' "$SIM_RUNTIMES" | awk '/^iOS / && !found { sub(/^[[:space:]]+/, ""); print; found=1 }')"
     say_ok "iOS Simulator runtime found ($IOS_RUNTIME_COUNT installed, e.g. $FIRST_IOS_RUNTIME)."
   else
     say_warn "No iOS Simulator runtime is listed. Download one with 'xcodebuild -downloadPlatform iOS' or re-mount with 'xcrun simctl runtime scan-and-mount'."
@@ -193,8 +195,11 @@ fi
 
 # 3. Git, Node.js, Homebrew, and session tools
 printf '\n3. Core developer tools\n'
+GIT_VER=""
 if command -v git >/dev/null 2>&1; then
-  GIT_VER="$(git --version 2>/dev/null | awk '{ print $3 }')"
+  GIT_VER="$(git --version 2>/dev/null | awk '{ print $3 }' || true)"
+fi
+if [ -n "$GIT_VER" ]; then
   say_ok "Git $GIT_VER is installed."
 else
   say_warn "Git is missing."
@@ -263,24 +268,27 @@ fi
 
 # 5. Free disk space
 printf '\n5. Disk space\n'
-FREE_KB="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 { print $4 }')"
-if [ -n "$FREE_KB" ] && printf '%s' "$FREE_KB" | grep -Eq '^[0-9]+$'; then
-  FREE_GB=$((FREE_KB / 1024 / 1024))
-  if [ "$FREE_GB" -ge "$MIN_FREE_GB" ]; then
-    say_ok "${FREE_GB} GB free on the disk holding $HOME (minimum target: ${MIN_FREE_GB} GB)."
-  else
-    say_warn "Only ${FREE_GB} GB free on the disk holding $HOME (recommended at least ${MIN_FREE_GB} GB for Xcode builds and simulators)."
-  fi
-else
-  say_warn "Could not read free disk space for $HOME."
-fi
+FREE_KB="$(df -Pk -- "$HOME" 2>/dev/null | awk 'NR==2 { print $4 }' || true)"
+case "$FREE_KB" in
+  ""|*[!0-9]*)
+    say_warn "Could not read free disk space for $HOME."
+    ;;
+  *)
+    FREE_GB=$((FREE_KB / 1024 / 1024))
+    if [ "$FREE_GB" -ge "$MIN_FREE_GB" ]; then
+      say_ok "${FREE_GB} GB free on the disk holding $HOME (minimum target: ${MIN_FREE_GB} GB)."
+    else
+      say_warn "Only ${FREE_GB} GB free on the disk holding $HOME (recommended at least ${MIN_FREE_GB} GB for Xcode builds and simulators)."
+    fi
+    ;;
+esac
 
 # 6. Power, sleep, FileVault, and SSH
 printf '\n6. Always-on settings (read-only)\n'
 if command -v pmset >/dev/null 2>&1; then
   PMSET_OUT="$(pmset -g 2>/dev/null || printf '')"
-  SLEEP_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "sleep" { print $2; exit }')"
-  AUTORESTART_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "autorestart" { print $2; exit }')"
+  SLEEP_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "sleep" && !found { print $2; found=1 }' || true)"
+  AUTORESTART_VAL="$(printf '%s\n' "$PMSET_OUT" | awk '$1 == "autorestart" && !found { print $2; found=1 }' || true)"
 
   if [ "$SLEEP_VAL" = "0" ]; then
     say_ok "System sleep is disabled (sleep 0)."
@@ -320,26 +328,26 @@ if [ -n "${SSH_CONNECTION:-}" ]; then
   say_ok "Connected over SSH right now (Remote Login is working)."
 else
   say_info "Not running inside an SSH session. Make sure Remote Login is on if you connect from another machine."
-  add_admin_cmd "sudo systemsetup -setremotelogin on  # or System Settings -> General -> Sharing -> Remote Login"
+  add_admin_cmd "Turn on Remote Login in System Settings -> General -> Sharing -> Remote Login"
 fi
 
 # 7. User-space setup (no sudo)
 printf '\n7. User-space setup (no administrator needed)\n'
 if [ ! -d "$HOME/Developer" ]; then
-  run_user_step "create $HOME/Developer (avoids TCC prompts on Documents/Desktop)" mkdir -p "$HOME/Developer"
+  run_user_step "create $HOME/Developer (keeps repos out of Documents and Desktop, which macOS blocks over SSH)" mkdir -p -- "$HOME/Developer"
 else
   say_ok "$HOME/Developer already exists."
 fi
 
 if [ ! -d "$HOME/.local/bin" ]; then
-  run_user_step "create $HOME/.local/bin" mkdir -p "$HOME/.local/bin"
+  run_user_step "create $HOME/.local/bin" mkdir -p -- "$HOME/.local/bin"
 else
   say_ok "$HOME/.local/bin already exists."
 fi
 
 ZSHRC="$HOME/.zshrc"
 PATH_LINE='export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"'
-if [ -f "$ZSHRC" ] && grep -Fq '$HOME/.local/bin' "$ZSHRC"; then
+if [ -f "$ZSHRC" ] && grep -Fq -- '$HOME/.local/bin' "$ZSHRC"; then
   say_ok "$ZSHRC already adds ~/.local/bin to PATH."
 else
   if [ "$DRY_RUN" -eq 1 ]; then

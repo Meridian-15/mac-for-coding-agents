@@ -127,4 +127,105 @@ printf '%s\n' "$OUT_OK" | grep -Fq "tmux session 'work' is running" || fail_test
 printf '%s\n' "$OUT_OK" | grep -Fq 'Xcode 27.3' || fail_test "check.sh missed Xcode 27.3 ok"
 pass_test "check.sh passes cleanly when session, disk, Xcode 27.3, and sleep are healthy"
 
+# 6. Space in HOME under /bin/bash (Bash 3.2 on macOS)
+SPACE_HOME="$TMP_DIR/Jane Doe Home"
+mkdir -p "$SPACE_HOME"
+HOME="$SPACE_HOME" /bin/bash "$REPO_ROOT/setup.sh" --dry-run --agent all --install-tmux >/dev/null
+[ ! -e "$SPACE_HOME/.zshrc" ] || fail_test "setup.sh --dry-run wrote .zshrc in space HOME"
+HOME="$SPACE_HOME" /bin/bash "$REPO_ROOT/setup.sh" >/dev/null
+[ -d "$SPACE_HOME/Developer" ] || fail_test "setup.sh failed to create Developer in space HOME"
+[ -f "$SPACE_HOME/.zshrc" ] || fail_test "setup.sh failed to create .zshrc in space HOME"
+pass_test "setup.sh works with spaces in HOME under /bin/bash"
+
+# 7. Failing pipes/commands (broken git stub, failing df/du/find) must not crash under set -euo pipefail
+BROKEN_BIN="$TMP_DIR/broken-bin"
+mkdir -p "$BROKEN_BIN" "$SPACE_HOME/Library/Developer/Xcode/DerivedData"
+cat > "$BROKEN_BIN/git" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+cat > "$BROKEN_BIN/df" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+cat > "$BROKEN_BIN/du" <<'EOF'
+#!/usr/bin/env bash
+printf '12M\t/tmp\n'
+exit 1
+EOF
+cat > "$BROKEN_BIN/find" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$BROKEN_BIN"/*
+OUT_BROKEN_SETUP="$(HOME="$SPACE_HOME" PATH="$BROKEN_BIN:/usr/bin:/bin" /bin/bash "$REPO_ROOT/setup.sh" --dry-run)"
+printf '%s\n' "$OUT_BROKEN_SETUP" | grep -Fq 'Git is missing.' || fail_test "setup.sh did not warn on failing git stub"
+printf '%s\n' "$OUT_BROKEN_SETUP" | grep -Fq 'Could not read free disk space' || fail_test "setup.sh did not handle failing df"
+set +e
+OUT_BROKEN_CHECK="$(HOME="$SPACE_HOME" PATH="$BROKEN_BIN:/usr/bin:/bin" /bin/bash "$REPO_ROOT/check.sh" --allow-no-session)"
+RC_BROKEN_CHECK=$?
+set -e
+printf '%s\n' "$OUT_BROKEN_CHECK" | grep -Fq 'Could not determine free disk space' || fail_test "check.sh did not handle failing df"
+printf '%s\n' "$OUT_BROKEN_CHECK" | grep -Fq 'DerivedData:' || fail_test "check.sh crashed on failing du/find (rc=$RC_BROKEN_CHECK)"
+pass_test "setup.sh and check.sh survive failing git/df/du/find under set -euo pipefail"
+
+# 8. Reject leading-dash and regex-metacharacter session names, and avoid prefix/regex false positives
+set +e
+HOME="$SPACE_HOME" "$REPO_ROOT/check.sh" --session '-v' --allow-no-session >/dev/null 2>&1
+RC_DASH=$?
+HOME="$SPACE_HOME" "$REPO_ROOT/check.sh" --session '.*' --allow-no-session >/dev/null 2>&1
+RC_REGEX=$?
+set -e
+[ "$RC_DASH" -eq 2 ] || fail_test "check.sh should reject leading-dash --session (got $RC_DASH)"
+[ "$RC_REGEX" -eq 2 ] || fail_test "check.sh should reject regex metacharacters in --session (got $RC_REGEX)"
+
+cat > "$FAKE_BIN/tmux" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+cat > "$FAKE_BIN/screen" <<'EOF'
+#!/usr/bin/env bash
+printf 'There is a screen on:\n\t12345.workspace\t(Detached)\n'
+EOF
+chmod +x "$FAKE_BIN/tmux" "$FAKE_BIN/screen"
+OUT_EXACT="$(HOME="$FAKE_HOME3" PATH="$FAKE_BIN:/usr/bin:/bin" "$REPO_ROOT/check.sh" --session work --allow-no-session)"
+printf '%s\n' "$OUT_EXACT" | grep -Fq "No tmux or screen session named 'work'" || fail_test "check.sh matched screen session prefix instead of exact name"
+pass_test "check.sh validates --session and matches screen names exactly"
+
+# 9. Empty ADMIN_COMMANDS array under Bash 3.2 set -u (all tools healthy, inside SSH)
+cat > "$FAKE_BIN/xcode-select" <<'EOF'
+#!/usr/bin/env bash
+printf '/Applications/Xcode.app/Contents/Developer\n'
+EOF
+cat > "$FAKE_BIN/git" <<'EOF'
+#!/usr/bin/env bash
+printf 'git version 2.50.0\n'
+EOF
+cat > "$FAKE_BIN/node" <<'EOF'
+#!/usr/bin/env bash
+printf 'v24.0.0\n'
+EOF
+cat > "$FAKE_BIN/brew" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$FAKE_BREW_PREFIX"
+EOF
+cat > "$FAKE_BIN/tmux" <<'EOF'
+#!/usr/bin/env bash
+printf 'tmux 3.6\n'
+EOF
+cat > "$FAKE_BIN/xcrun" <<'EOF'
+#!/usr/bin/env bash
+printf '== Runtimes ==\niOS 27.3 (27.3 - 24C100) - com.apple.CoreSimulator.SimRuntime.iOS-27-3\n'
+EOF
+chmod +x "$FAKE_BIN"/*
+mkdir -p "$TMP_DIR/brew/Cellar"
+OUT_EMPTY_ARR="$(HOME="$FAKE_HOME3" SSH_CONNECTION="1 2 3 4" FAKE_BREW_PREFIX="$TMP_DIR/brew" PATH="$FAKE_BIN:/usr/bin:/bin" /bin/bash "$REPO_ROOT/setup.sh" --dry-run)"
+printf '%s\n' "$OUT_EMPTY_ARR" | grep -Fq 'None. Nothing checked above needs administrator rights.' || fail_test "setup.sh failed with empty ADMIN_COMMANDS under Bash 3.2"
+pass_test "setup.sh handles empty ADMIN_COMMANDS array under Bash 3.2 set -u"
+
+if command -v plutil >/dev/null 2>&1; then
+  plutil -lint "$REPO_ROOT/templates/com.agent.session.plist" >/dev/null
+  pass_test "plutil -lint templates/com.agent.session.plist"
+fi
+
 printf '\nAll dry-run tests passed.\n'

@@ -17,12 +17,8 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/zsh</string>
-    <string>-lic</string>
-    <string>tmux has-session -t work 2&gt;/dev/null || tmux new-session -d -s work -c "$HOME/Developer/YOUR_PROJECT_DIR" 'claude --continue'</string>
+    <string>-lc</string>
+    <string>export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; mkdir -p "$HOME/Library/Logs"; { tmux has-session -t =work 2&gt;/dev/null || tmux new-session -d -s work -c "$HOME/Developer/YOUR_PROJECT_DIR" 'claude --continue'; } &gt;&gt;"$HOME/Library/Logs/com.agent.session.log" 2&gt;&amp;1</string>
   </array>
-  <key>StandardOutPath</key>
-  <string>/tmp/com.agent.session.out.log</string>
-  <key>StandardErrorPath</key>
-  <string>/tmp/com.agent.session.err.log</string>
 </dict>
 </plist>
