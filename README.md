@@ -78,6 +78,6 @@ An agent can read and modify everything owned by its macOS user, including repos
 
 ## Verification
 
-Every push runs [.github/workflows/verify.yml](.github/workflows/verify.yml) on a standard `macos-26` GitHub Actions runner (with `--min-free-gb 5` for the nearly-full runner disk) and `shellcheck -S warning` on `ubuntu-latest`. Locally verified on December 29, 2026 (`bash -n`, `./test/dry-run.sh`, `plutil -lint`, `./setup.sh --dry-run`, `./check.sh --allow-no-session` on macOS 27.0.1); waiting for the first push for the live GitHub Actions run.
+Every push runs [verify.yml](.github/workflows/verify.yml) on one of GitHub's own Macs (`macos-26`). It sets up a fresh machine without `sudo`, starts a real session that outlives the login, and checks that `check.sh` sees it. [The run of December 29, 2026](https://github.com/Meridian-15/mac-for-coding-agents/actions/runs/52640217004) passed, and the setup took 11 seconds there. The dry run and the check also passed on macOS 27.0.1.
 
 We're [Roomier](https://roomier.dev/mac/order?for=month) (Meridian 15 Ltd., Calgary, Canada; hello@roomier.dev). Everything in this repo works on any Mac. [MIT License](LICENSE). Not affiliated with Apple, Anthropic, OpenAI, Anysphere, xAI, or GitHub.
